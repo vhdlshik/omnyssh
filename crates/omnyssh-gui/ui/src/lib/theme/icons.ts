@@ -5,6 +5,7 @@ export type IconName =
   | 'moon'
   | 'command'
   | 'search'
+  | 'eye'
   | 'dashboard'
   | 'snippets'
   | 'sftp'
@@ -27,4 +28,7 @@ export type IconName =
   | 'settings'
   | 'telegram'
   | 'star'
-  | 'tunnel';
+  | 'tunnel'
+  | 'layers'
+  | 'chevron'
+  | 'grip';

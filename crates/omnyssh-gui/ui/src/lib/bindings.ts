@@ -196,8 +196,9 @@ async sftpList(sessionId: number, path: string) : Promise<Result<null, CommandEr
 }
 },
 /**
- * Upload a local file to a remote path (tech-gui.md §4.2). Allocates a transfer id
- * owned by this session so `transfer-progress` routes back to the tab (§3.4).
+ * Upload a local file or folder to a remote path (tech-gui.md §4.2). Allocates a
+ * transfer id owned by this session so `transfer-progress` routes back to the tab
+ * (§3.4).
  */
 async sftpUpload(sessionId: number, local: string, remote: string) : Promise<Result<null, CommandError>> {
     try {
@@ -208,8 +209,10 @@ async sftpUpload(sessionId: number, local: string, remote: string) : Promise<Res
 }
 },
 /**
- * Download a remote file to a local path (tech-gui.md §4.2). See `sftp_upload` for
- * the transfer-id routing; the core guards the local destination against `..` (§3.2).
+ * Download a remote file or folder to a local path (tech-gui.md §4.2). See
+ * `sftp_upload` for the transfer-id routing. `local` ends in the name the server
+ * listed, which the frontend checks is one plain name; the core keeps every name in
+ * a folder inside the destination (§3.2).
  */
 async sftpDownload(sessionId: number, local: string, remote: string) : Promise<Result<null, CommandError>> {
     try {
@@ -276,7 +279,19 @@ async sftpPreview(sessionId: number, path: string) : Promise<Result<null, Comman
 }
 },
 /**
- * Close an SFTP session and its connection (tech-gui.md §4.2).
+ * Cancel the transfer this session is running (tech-gui.md §4.2). It stops at its
+ * next step, and its `sftp-op-done` says it was cancelled.
+ */
+async sftpCancel(sessionId: number) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("sftp_cancel", { sessionId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Close an SFTP session and its connection, stopping its transfer (tech-gui.md §4.2).
  */
 async sftpClose(sessionId: number) : Promise<Result<null, CommandError>> {
     try {
@@ -298,6 +313,13 @@ async listLocalDir(path: string) : Promise<Result<FileEntryDto[], CommandError>>
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
+},
+/**
+ * The roots the local pane can switch to: every drive letter on Windows, `/`
+ * elsewhere (tech-gui.md §4.2).
+ */
+async listLocalRoots() : Promise<string[]> {
+    return await TAURI_INVOKE("list_local_roots");
 },
 /**
  * Read up to 4 KiB of a local file as UTF-8 for preview (tech-gui.md §4.2).
@@ -555,8 +577,9 @@ export type Error = { message: string }
 /**
  * A file or directory in an SFTP panel listing (tech-gui.md §4.1). Maps from the
  * core `FileEntry`; `path` is the absolute path the frontend marks entries by.
+ * `modified` is Unix seconds, `null` when unknown.
  */
-export type FileEntryDto = { name: string; path: string; size: number; isDir: boolean }
+export type FileEntryDto = { name: string; path: string; size: number; isDir: boolean; modified: number | null }
 /**
  * Preview bytes for a remote file (tech-gui.md §4.3). Stamped with `sessionId`; the
  * core `FilePreviewReady` carries only the path + content (§3.4).
@@ -596,15 +619,17 @@ export type HostsLoaded = HostDto[]
  */
 export type KeyPassphraseRequired = { hostName: string; keyPath: string }
 /**
- * Key setup finished successfully — key auth is configured (tech-gui.md §4.3).
- * `keyPath` is the generated private-key path (a path, never key material, §3.4).
+ * Key setup finished — key auth is configured (tech-gui.md §4.3). `keyPath` is the
+ * generated private-key path (a path, never key material, §3.4). `passwordOff` is
+ * false when the server's password login stayed on (no passwordless sudo).
  */
-export type KeySetupComplete = { hostName: string; keyPath: string }
+export type KeySetupComplete = { hostName: string; keyPath: string; passwordOff: boolean }
 /**
- * Key setup failed before touching the server's auth config (tech-gui.md §4.3).
- * Password authentication is never disabled unless a key was verified first.
+ * Key setup failed (tech-gui.md §4.3). `passwordMayBeOff` is true when OmnySSH could
+ * not confirm the server's password login is on: the rollback failed, or the disable
+ * step never answered. Otherwise password login was not changed, or was restored.
  */
-export type KeySetupFailed = { hostName: string; error: string }
+export type KeySetupFailed = { hostName: string; error: string; passwordMayBeOff: boolean }
 /**
  * A progress step of an auto key-setup run (tech-gui.md §4.3). Mapped by the shared
  * engine bridge from `CoreEvent::KeySetupProgress`; the host name identifies the run.
@@ -612,7 +637,7 @@ export type KeySetupFailed = { hostName: string; error: string }
 export type KeySetupProgress = { hostName: string; step: KeySetupStepDto }
 /**
  * Key setup rolled the server's sshd config back after a late failure (tech-gui.md
- * §4.3). `result` is the human-readable rollback outcome.
+ * §4.3). `result` is the failure that triggered the rollback.
  */
 export type KeySetupRollback = { hostName: string; result: string }
 /**
@@ -727,10 +752,12 @@ export type SnippetScopeDto = "global" | "host"
 export type TerminalBytes = number[]
 /**
  * A terminal session's remote shell exited or its connection dropped (tech-gui.md
- * §4.3). Carries the **public** registry id (the bridge maps the core's inner PTY
- * id, §3.4); the frontend tears the tab down. User-initiated closes never emit this.
+ * §4.3). Carries the **public** registry id (the forwarder maps the core's inner PTY
+ * id, §3.4). A tab that got output stays open on its last screen, closed by the user;
+ * one that never did (a failed connect) is torn down. User-initiated closes never
+ * emit this.
  */
-export type TerminalExited = { sessionId: number }
+export type TerminalExited = { sessionId: number; hadOutput: boolean }
 /**
  * Live transfer progress (tech-gui.md §4.3). The payload is `TransferProgressDto`,
  * routed to its owning session via `transfer_owner` (§3.4/§4.1).

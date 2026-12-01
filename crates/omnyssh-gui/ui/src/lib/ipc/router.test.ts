@@ -165,21 +165,44 @@ describe('ipc event router', () => {
     clearRun();
   });
 
-  it('terminal-exited closes the tab matched by backend id', () => {
+  it('terminal-exited without output closes the tab matched by backend id', () => {
     const tab = sessions.spawn('terminal', 'web-1');
     sessions.setTermId(tab.id, 501);
 
-    applyTerminalExited(501);
+    applyTerminalExited(501, false);
 
     expect(get(sessions).some((s) => s.id === tab.id)).toBe(false);
   });
 
+  it('terminal-exited after output keeps the tab, marked closed', () => {
+    const tab = sessions.spawn('terminal', 'web-1');
+    const other = sessions.spawn('terminal', 'db-1');
+    sessions.setTermId(tab.id, 502);
+    sessions.setTermId(other.id, 503);
+    sessions.setStatus(tab.id, 'connected');
+    sessions.setStatus(other.id, 'connected');
+
+    applyTerminalExited(502, true);
+
+    const list = get(sessions);
+    expect(list.find((s) => s.id === tab.id)?.status).toBe('closed');
+    expect(list.find((s) => s.id === other.id)?.status).toBe('connected');
+    sessions.close(tab.id);
+    sessions.close(other.id);
+  });
+
   it('a terminal-exited that races ahead of terminalOpen reconciles on setTermId', () => {
-    // The exit fires before any tab recorded termId 777, so it is parked...
-    applyTerminalExited(777);
-    // ...then the tab records its id and learns it already exited (consumed once).
-    expect(terminalDidExit(777)).toBe(true);
+    // The exit fires before any tab recorded termId 777, so it is parked with its
+    // hadOutput...
+    applyTerminalExited(777, false);
+    applyTerminalExited(778, true);
+    // ...then the tab records its id and learns how it exited (consumed once).
     expect(terminalDidExit(777)).toBe(false);
+    expect(terminalDidExit(777)).toBeUndefined();
+    expect(terminalDidExit(778)).toBe(true);
+    expect(terminalDidExit(778)).toBeUndefined();
+    // A session that is still running has nothing parked.
+    expect(terminalDidExit(779)).toBeUndefined();
   });
 
   it('routes key-setup progress into the active run, then a terminal outcome', () => {
@@ -193,18 +216,25 @@ describe('ipc event router', () => {
       phase: { kind: 'running', step: { index: 3, total: 6, description: 'Verifying key authentication' } }
     });
 
-    applyKeySetupComplete({ hostName: 'web-1', keyPath: '/k/id_ed25519' });
+    applyKeySetupComplete({ hostName: 'web-1', keyPath: '/k/id_ed25519', passwordOff: false });
     expect(get(keySetup)).toEqual({
       hostName: 'web-1',
-      phase: { kind: 'complete', keyPath: '/k/id_ed25519' }
+      phase: { kind: 'complete', keyPath: '/k/id_ed25519', passwordOff: false }
     });
+
+    // A step still queued behind the outcome must not reopen the running view.
+    applyKeySetupProgress({ hostName: 'web-1', step: { index: 6, total: 6, description: 'Final verification' } });
+    expect(get(keySetup)?.phase.kind).toBe('complete');
     dismissKeySetup();
   });
 
   it('a key-setup failure/rollback shows for its host even with no open run', () => {
     dismissKeySetup(); // nothing open
-    applyKeySetupFailed({ hostName: 'db-1', error: 'Connection failed' });
-    expect(get(keySetup)).toEqual({ hostName: 'db-1', phase: { kind: 'failed', error: 'Connection failed' } });
+    applyKeySetupFailed({ hostName: 'db-1', error: 'Connection failed', passwordMayBeOff: false });
+    expect(get(keySetup)).toEqual({
+      hostName: 'db-1',
+      phase: { kind: 'failed', error: 'Connection failed', passwordMayBeOff: false }
+    });
 
     applyKeySetupRollback({ hostName: 'db-1', result: 'Restored.' });
     expect(get(keySetup)).toEqual({ hostName: 'db-1', phase: { kind: 'rolledBack', result: 'Restored.' } });

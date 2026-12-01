@@ -23,7 +23,7 @@ development workflow, coding conventions, and review process.
 
 | Tool | Minimum version | Install |
 |------|----------------|---------|
-| Rust | stable (1.76+) | `rustup install stable` |
+| Rust | stable (1.89+) | `rustup install stable` |
 | Git  | any recent     | OS package manager |
 | Node.js *(GUI only)* | 20+ | [nodejs.org](https://nodejs.org) or `nvm` |
 | Tauri CLI *(GUI only)* | v2 | `npm i -g @tauri-apps/cli@^2` or `cargo install tauri-cli` |
@@ -258,7 +258,7 @@ chore: bump ratatui to 0.29
 
 Please open a GitHub Issue with:
 
-- OmnySSH version (`omny --version`)
+- OmnySSH version (`omny --version`, or Settings in the desktop app)
 - OS and terminal emulator
 - Steps to reproduce
 - Expected behaviour vs. actual behaviour

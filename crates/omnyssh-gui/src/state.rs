@@ -398,17 +398,16 @@ impl GuiState {
     }
 
     /// Route a raw PTY chunk (keyed by inner id) into its tab's channel. Called by
-    /// the raw-output forwarder; unknown/closed ids are dropped (§3.6).
-    pub fn send_terminal_output(&self, inner: SessionId, bytes: Vec<u8>) {
+    /// the raw-output forwarder; unknown/closed ids are dropped (§3.6). `true` when a
+    /// tab took it.
+    pub fn send_terminal_output(&self, inner: SessionId, bytes: Vec<u8>) -> bool {
         let channel = self
             .term_channels
             .lock()
             .expect("term_channels lock poisoned")
             .get(&inner)
             .cloned();
-        if let Some(channel) = channel {
-            let _ = channel.send(TerminalBytes(bytes));
-        }
+        channel.is_some_and(|channel| channel.send(TerminalBytes(bytes)).is_ok())
     }
 
     /// Remote-side exit: map the inner id to its public id and drop all routing
@@ -459,6 +458,18 @@ impl GuiState {
         }
     }
 
+    /// Cancel the transfer a live SFTP session is running; unknown ids are a no-op.
+    pub fn cancel_sftp(&self, session_id: SessionId) {
+        if let Some(manager) = self
+            .sftp
+            .lock()
+            .expect("sftp lock poisoned")
+            .get(&session_id)
+        {
+            manager.cancel();
+        }
+    }
+
     /// Allocate a transfer id owned by `session_id`, so its `FileTransferProgress`
     /// events route back to the right tab via `transfer_owner` (§3.4).
     pub fn next_transfer(&self, session_id: SessionId) -> TransferId {
@@ -479,8 +490,8 @@ impl GuiState {
             .copied()
     }
 
-    /// User-initiated SFTP close: drop the manager (a graceful `Disconnect` to its
-    /// task) and prune this session's transfer-owner entries (§3.4).
+    /// User-initiated SFTP close: drop the manager (its transfer cancelled, a graceful
+    /// `Disconnect` to its task) and prune this session's transfer-owner entries (§3.4).
     pub fn close_sftp(&self, session_id: SessionId) {
         if let Some(manager) = self
             .sftp

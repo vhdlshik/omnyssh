@@ -11,6 +11,8 @@ mod commands;
 mod dto;
 mod error;
 mod events;
+#[cfg(target_os = "macos")]
+mod menu;
 mod state;
 mod tray;
 
@@ -18,9 +20,9 @@ use commands::auth::{answer_password, unlock_identity};
 use commands::hosts::{delete_host, list_hosts, refresh_metrics, reload_hosts, save_host};
 use commands::keysetup::start_key_setup;
 use commands::sftp::{
-    list_local_dir, local_delete, local_mkdir, local_rename, preview_local_file, sftp_close,
-    sftp_delete, sftp_download, sftp_list, sftp_mkdir, sftp_open, sftp_preview, sftp_remove_tree,
-    sftp_rename, sftp_upload,
+    list_local_dir, list_local_roots, local_delete, local_mkdir, local_rename, preview_local_file,
+    sftp_cancel, sftp_close, sftp_delete, sftp_download, sftp_list, sftp_mkdir, sftp_open,
+    sftp_preview, sftp_remove_tree, sftp_rename, sftp_upload,
 };
 use commands::snippets::{delete_snippet, execute_snippet, list_snippets, save_snippet};
 use commands::terminal::{
@@ -114,8 +116,10 @@ fn specta_builder() -> Builder<tauri::Wry> {
             sftp_delete,
             sftp_remove_tree,
             sftp_preview,
+            sftp_cancel,
             sftp_close,
             list_local_dir,
+            list_local_roots,
             preview_local_file,
             local_mkdir,
             local_rename,
@@ -249,6 +253,11 @@ fn main() {
             tray::reveal(app)
         }));
     }
+    // Replaces Tauri's default, whose ⌘W and ⌘Q close and quit without asking.
+    #[cfg(target_os = "macos")]
+    {
+        app = app.menu(menu::build);
+    }
     app
         // Persists UI prefs (theme, sidebar collapse, refresh interval) from the
         // frontend JS API — no bespoke command (tech-gui.md §4.2, §5.1).
@@ -336,6 +345,8 @@ fn main() {
             // bytes into `raw_tx`; a forwarder demuxes them into per-tab channels.
             let (raw_tx, raw_rx) = tokio::sync::mpsc::channel::<(SessionId, Vec<u8>)>(256);
             let pty = PtyManager::with_raw_output(raw_tx);
+            // The bridge hands each PTY exit to that forwarder, behind the session's bytes.
+            let (exit_tx, exit_rx) = tokio::sync::mpsc::channel::<SessionId>(64);
 
             // Pre-load the shared host config so the first `list_hosts` paints
             // immediately. A load failure here is non-fatal — the frontend's
@@ -347,10 +358,15 @@ fn main() {
             app.manage(gui_state);
 
             // Spawn the forwarders after `manage` so both can reach `GuiState` via
-            // `app.state()` (the bridge maps PtyExited; the tap routes raw bytes).
+            // `app.state()` (the bridge tracks tunnel statuses; the tap routes raw bytes
+            // and ends exited tabs).
             let handle = app.handle().clone();
-            tauri::async_runtime::spawn(bridge::forward_core_events(handle.clone(), engine_rx));
-            tauri::async_runtime::spawn(bridge::forward_terminal_output(handle, raw_rx));
+            tauri::async_runtime::spawn(bridge::forward_core_events(
+                handle.clone(),
+                engine_rx,
+                exit_tx,
+            ));
+            tauri::async_runtime::spawn(bridge::forward_terminal_output(handle, raw_rx, exit_rx));
 
             // The pollers and the startup update check are both started by the frontend's
             // first `reload_hosts`, once its event bridge is listening — starting them

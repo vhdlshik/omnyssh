@@ -22,6 +22,9 @@
   import { terminalDidExit } from '$lib/ipc/router';
   import { lastError } from '$lib/stores/notifications';
   import { dialogs } from '$lib/stores/dialogs';
+  import { palette } from '$lib/stores/palette';
+  import { isStreamerChord } from '$lib/stores/ui';
+  import { activeEntity } from '$lib/stores/activeEntity';
   import {
     terminalOpen,
     terminalWrite,
@@ -30,7 +33,7 @@
     terminalPaste
   } from '$lib/ipc/commands';
   import { shouldFadeTop } from './terminalFade';
-  import { chunkBytes, fileShortcut, isCopyShortcut, layoutFallback } from './terminalInput';
+  import { chunkBytes, closesEndedTab, fileShortcut, isCopyShortcut, layoutFallback } from './terminalInput';
   import {
     PWD_OSC,
     baseName,
@@ -69,7 +72,7 @@
   // them; a serialization chain keeps all input strictly in order across events.
   let writeChain: Promise<void> = Promise.resolve();
   function sendInput(bytes: Uint8Array): void {
-    if (termId == null || bytes.length === 0) return;
+    if (termId == null || bytes.length === 0 || ended()) return;
     writeChain = writeChain.then(async () => {
       for (const chunk of chunkBytes(bytes)) {
         if (destroyed || termId == null) return;
@@ -81,6 +84,19 @@
         }
       }
     });
+  }
+
+  /** No dialog or palette holds the keyboard: keystrokes meant for a key passphrase
+   *  must never reach the shell. */
+  function keyboardFree(): boolean {
+    return get(dialogs).length === 0 && !get(palette).open;
+  }
+
+  /** The remote side ended the session: the tab stays for its last output, and the
+   *  backend has nothing left to write or resize. Read from the store, which a late
+   *  channel message can follow the exit into. */
+  function ended(): boolean {
+    return get(sessions).some((s) => s.id === session.id && s.status === 'closed');
   }
 
   let root: HTMLDivElement;
@@ -257,7 +273,7 @@
     } catch {
       return;
     }
-    if (termId != null) void terminalResize(termId, term.cols, term.rows).catch(() => {});
+    if (termId != null && !ended()) void terminalResize(termId, term.cols, term.rows).catch(() => {});
   }
 
   function scheduleFit(): void {
@@ -338,7 +354,8 @@
         if (!term) return;
         if (!connected) {
           connected = true;
-          sessions.setStatus(session.id, 'connected');
+          // A large first chunk travels asynchronously and can land after the exit.
+          if (!ended()) sessions.setStatus(session.id, 'connected');
         }
         term.write(new Uint8Array(msg as unknown as ArrayBuffer), syncScrolled);
       };
@@ -353,16 +370,21 @@
       termId = id;
       sessions.setTermId(session.id, id);
       // The remote may have already exited before this id was recorded (fast-fail
-      // connect race): terminal-exited couldn't match the tab, so close it now.
-      if (terminalDidExit(id)) {
+      // connect race): terminal-exited couldn't match the tab, so settle it now.
+      const exited = terminalDidExit(id);
+      if (exited === false) {
         closeSession(session.id);
         return;
       }
+      if (exited) sessions.setStatus(session.id, 'closed');
 
       // Copy takes Ctrl+Shift+C whether or not anything is selected, so the chord never
       // reaches the shell. Returning false only keeps xterm out of it; the default is
       // ours to stop. The write happens inside the keydown, which WebKit requires.
       term.attachCustomKeyEventHandler((e) => {
+        // The streamer chord belongs to the window (AppShell), never to the shell, where
+        // a ^S would stop its output.
+        if (isStreamerChord(e)) return false;
         const fileCommand = fileShortcut(e, isMac);
         if (fileCommand) {
           e.preventDefault();
@@ -376,6 +398,19 @@
             navigator.clipboard.writeText(term.getSelection()).catch((err) => {
               lastError.set(`Copy failed: ${err instanceof Error ? err.message : String(err)}`);
             });
+          }
+          return false;
+        }
+        // An ended session takes no input: Enter or Esc closes the tab, and xterm gets
+        // no other key (`sendInput` drops anything that still gets through).
+        if (ended()) {
+          if (closesEndedTab(e)) {
+            e.preventDefault();
+            closeSession(session.id);
+          } else if (e.type === 'keydown' && e.key === 'Tab') {
+            // xterm no longer takes Tab here, and moving focus off the terminal
+            // would hand the Enter that closes the tab to a button.
+            e.preventDefault();
           }
           return false;
         }
@@ -403,7 +438,7 @@
       resizeObserver.observe(container);
 
       ready = true;
-      if (active && get(dialogs).length === 0) term.focus();
+      if (active && keyboardFree()) term.focus();
     })().catch((err) => {
       // `terminal_open` itself failed (e.g. the session could not be spawned): no
       // PtyExited follows, so mark the tab failed here instead of leaving it hung.
@@ -426,15 +461,16 @@
     term = undefined;
   });
 
-  // Becoming visible: a hidden container measured 0, so refit and take focus.
-  // An open dialog keeps the keyboard (keystrokes meant for a key passphrase must
-  // never reach the shell); the terminal takes it back once the last one closes.
+  // Becoming visible: a hidden container measured 0, so refit and take focus. Also
+  // when a dialog or the palette closes, and when the active tab is clicked again,
+  // which moves focus to the tab without changing `active`. The keyboard check runs
+  // in the frame, since a dialog can open before it.
   $effect(() => {
     if (active && ready) {
-      const free = $dialogs.length === 0;
+      void [$dialogs, $palette, $activeEntity];
       requestAnimationFrame(() => {
         safeFit();
-        if (free) term?.focus();
+        if (keyboardFree()) term?.focus();
         syncScrolled();
       });
     }

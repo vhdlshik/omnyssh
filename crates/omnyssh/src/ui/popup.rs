@@ -142,6 +142,10 @@ pub fn render_help(frame: &mut Frame, theme: &Theme) {
         Span::styled("        Filter tags", desc_style),
     ]));
     col1_lines.push(Line::from(vec![
+        Span::styled("  g", key_style),
+        Span::styled("        Group by tag", desc_style),
+    ]));
+    col1_lines.push(Line::from(vec![
         Span::styled("  /", key_style),
         Span::styled("        Search", desc_style),
     ]));
@@ -230,6 +234,12 @@ pub fn render_help(frame: &mut Frame, theme: &Theme) {
         Span::styled("  .", key_style),
         Span::styled("        Toggle hidden", desc_style),
     ]));
+    if cfg!(windows) {
+        col2_lines.push(Line::from(vec![
+            Span::styled("  d", key_style),
+            Span::styled("        Next drive", desc_style),
+        ]));
+    }
     col2_lines.push(Line::from(vec![
         Span::styled("  F5", key_style),
         Span::styled("       Copy to other panel", desc_style),

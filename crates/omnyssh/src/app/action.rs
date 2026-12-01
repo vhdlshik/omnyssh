@@ -33,6 +33,8 @@ pub enum AppAction {
     OpenTagFilter,
     /// Apply (or clear) the given tag filter. `None` clears the filter.
     TagFilterSelected(Option<String>),
+    /// Toggle grouping the dashboard grid by tag.
+    ToggleGroupByTag,
     /// Navigate the dashboard grid.
     DashboardNav(NavDir),
     /// Start SSH key setup for the selected host (Dashboard 'k' key).
@@ -114,6 +116,8 @@ pub enum AppAction {
     FmEnterDir,
     /// Navigate to the parent directory (Backspace).
     FmParentDir,
+    /// Move the local panel to the next drive (d; Windows has one per letter).
+    FmNextDrive,
     /// Toggle the marked state of the entry under the cursor (Space).
     FmMarkFile,
     /// Open the host-picker popup to connect the remote panel (H).
@@ -143,6 +147,8 @@ pub enum AppAction {
     FmConfirmRename(String),
     /// Close the active file-manager popup (Esc).
     FmClosePopup,
+    /// Cancel the running transfer, or hide its progress once cancelling (Esc).
+    FmCancelTransfer,
     /// Navigate the cursor inside the host-picker popup (j/k).
     FmHostPickerNav(i8), // +1 = down, -1 = up
 
@@ -159,6 +165,8 @@ pub enum AppAction {
     TermCloseHostPicker,
     /// Close the active terminal tab (Ctrl+W).
     TermCloseTab,
+    /// Close the focused tab once its session has ended (Enter or Esc).
+    TermCloseEnded,
     /// Switch to the tab at the given 0-based index (Ctrl+1..9).
     TermSwitchTab(usize),
     /// Toggle vertical split-view between primary and the next tab (Ctrl+\).

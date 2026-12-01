@@ -112,13 +112,14 @@ export async function sftpList(sessionId: number, path: string): Promise<void> {
   if (res.status === 'error') throw new Error(res.error.message);
 }
 
-/** Upload a local file to a remote path; progress arrives as `transfer-progress`. */
+/** Upload a local file or folder to a remote path; progress arrives as `transfer-progress`. */
 export async function sftpUpload(sessionId: number, local: string, remote: string): Promise<void> {
   const res = await commands.sftpUpload(sessionId, local, remote);
   if (res.status === 'error') throw new Error(res.error.message);
 }
 
-/** Download a remote file to a local path; progress arrives as `transfer-progress`. */
+/** Download a remote file or folder to a local path; progress arrives as
+ *  `transfer-progress`. */
 export async function sftpDownload(
   sessionId: number,
   local: string,
@@ -159,6 +160,12 @@ export async function sftpPreview(sessionId: number, path: string): Promise<void
   if (res.status === 'error') throw new Error(res.error.message);
 }
 
+/** Cancel the session's running transfer; its `sftp-op-done` says it was cancelled. */
+export async function sftpCancel(sessionId: number): Promise<void> {
+  const res = await commands.sftpCancel(sessionId);
+  if (res.status === 'error') throw new Error(res.error.message);
+}
+
 /** Close an SFTP session and its connection. Idempotent for an already-closed id. */
 export async function sftpClose(sessionId: number): Promise<void> {
   const res = await commands.sftpClose(sessionId);
@@ -170,6 +177,11 @@ export async function listLocalDir(path: string): Promise<FileEntryDto[]> {
   const res = await commands.listLocalDir(path);
   if (res.status === 'error') throw new Error(res.error.message);
   return res.data;
+}
+
+/** The roots the local pane can switch to: drive letters on Windows, `/` elsewhere. */
+export async function listLocalRoots(): Promise<string[]> {
+  return commands.listLocalRoots();
 }
 
 /** Read up to 4 KiB of a local file as UTF-8 for preview. */

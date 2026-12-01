@@ -11,8 +11,8 @@ use omnyssh_core::event::CoreEvent;
 use omnyssh_core::ssh::identity;
 use omnyssh_core::ssh::password::Prompter;
 use omnyssh_core::ssh::sftp::{
-    list_local_dir as core_list_local_dir, preview_local_file as core_preview_local_file,
-    remove_local_tree, SftpCommand, SftpManager,
+    list_local_dir as core_list_local_dir, local_roots,
+    preview_local_file as core_preview_local_file, remove_local_tree, SftpCommand, SftpManager,
 };
 
 use crate::bridge;
@@ -72,8 +72,9 @@ pub fn sftp_list(
     Ok(())
 }
 
-/// Upload a local file to a remote path (tech-gui.md §4.2). Allocates a transfer id
-/// owned by this session so `transfer-progress` routes back to the tab (§3.4).
+/// Upload a local file or folder to a remote path (tech-gui.md §4.2). Allocates a
+/// transfer id owned by this session so `transfer-progress` routes back to the tab
+/// (§3.4).
 #[tauri::command]
 #[specta::specta]
 pub fn sftp_upload(
@@ -94,8 +95,10 @@ pub fn sftp_upload(
     Ok(())
 }
 
-/// Download a remote file to a local path (tech-gui.md §4.2). See `sftp_upload` for
-/// the transfer-id routing; the core guards the local destination against `..` (§3.2).
+/// Download a remote file or folder to a local path (tech-gui.md §4.2). See
+/// `sftp_upload` for the transfer-id routing. `local` ends in the name the server
+/// listed, which the frontend checks is one plain name; the core keeps every name in
+/// a folder inside the destination (§3.2).
 #[tauri::command]
 #[specta::specta]
 pub fn sftp_download(
@@ -178,7 +181,16 @@ pub fn sftp_preview(
     Ok(())
 }
 
-/// Close an SFTP session and its connection (tech-gui.md §4.2).
+/// Cancel the transfer this session is running (tech-gui.md §4.2). It stops at its
+/// next step, and its `sftp-op-done` says it was cancelled.
+#[tauri::command]
+#[specta::specta]
+pub fn sftp_cancel(state: State<'_, GuiState>, session_id: u64) -> Result<(), CommandError> {
+    state.cancel_sftp(session_id);
+    Ok(())
+}
+
+/// Close an SFTP session and its connection, stopping its transfer (tech-gui.md §4.2).
 #[tauri::command]
 #[specta::specta]
 pub fn sftp_close(state: State<'_, GuiState>, session_id: u64) -> Result<(), CommandError> {
@@ -192,10 +204,19 @@ pub fn sftp_close(state: State<'_, GuiState>, session_id: u64) -> Result<(), Com
 #[tauri::command]
 #[specta::specta]
 pub async fn list_local_dir(path: String) -> Result<Vec<FileEntryDto>, CommandError> {
+    // The whole chain: the OS reason ("Access is denied") is the useful part.
     let entries = core_list_local_dir(&path).await.map_err(|e| CommandError {
-        message: e.to_string(),
+        message: format!("{e:#}"),
     })?;
     Ok(entries.iter().map(FileEntryDto::from).collect())
+}
+
+/// The roots the local pane can switch to: every drive letter on Windows, `/`
+/// elsewhere (tech-gui.md §4.2).
+#[tauri::command]
+#[specta::specta]
+pub fn list_local_roots() -> Vec<String> {
+    local_roots()
 }
 
 /// Read up to 4 KiB of a local file as UTF-8 for preview (tech-gui.md §4.2).
